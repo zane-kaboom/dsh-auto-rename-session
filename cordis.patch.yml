@@ -1,0 +1,6 @@
+- insert:
+    - id: auto-rename-session
+      name: '@local/auto-rename-session'
+      config:
+        messageCount: 5
+        injectPrompt: true
