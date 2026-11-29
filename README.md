@@ -10,7 +10,8 @@
 
 ### 1. 每次发送前自动重命名会话
 - **注入提示词**：在每次发送前，向模型注入一段指令，要求其整理用户最近 **至多 N 条** 发送的信息，总结当前会话的主题与任务。
-- **自动生成名称**：会话名称由 DSH 官方的会话标题能力生成。本插件**不注册自己的标题 provider**，而是复用 profile 中已启用的官方会话标题 bundle（`@deepseek-ai/dsh-experimental-session-titles-bundle`）提供的 `optional-session-title-all-prompts` provider，在每次用户发送时用最近的用户消息自动生成简洁、准确的名称。
+- **自动生成名称**：本插件**注册自己的标题 provider**（id `auto-rename-session`，`automatic: 'all-prompts'`），在每次用户发送时用最近的用户消息调用模型生成简洁、准确的名称。为避免与官方会话标题 provider 冲突（`sessionTitle` 只允许一个 provider），插件在 `cordis.patch.yml` 中禁用官方的 `optional-session-title-all-prompts`。
+- **硬性长度限制**：标题在返回前被**硬性截断**，最大字符数由 `maxTitleChars` 控制（默认 20）。中文按字计、英文按字母计，超出部分直接截去，不会因模型输出过长而超限报错。
 - **名称回显**：会话名称同步显示在会话头部，并在模型回复开头以“当前会话名称：xxx”的格式输出，便于确认。
 - **新会话友好**：当会话消息不足 N 条时，整理全部已有用户消息，不会出现空名称或错误。
 
@@ -22,8 +23,9 @@
 
 - **宿主侧**（`index.js`）：
   - 通过 `ctx.systemPrompt.section()` 注入整理消息的提示词。
+  - 通过 `ctx.sessionTitle.register()` 注册自定义标题 provider，在 `generate` 中调用 `ctx.llm.prepareCall()` 生成标题，并对返回文本做**硬性字符截断**。
   - 通过 `ctx.commands.register()` 注册 `rename-session` 命令，内部调用 `ctx.sessionTitle.refresh()` 重新生成名称。
-  - 不直接 import 任何官方包，仅通过 `ctx.systemPrompt`、`ctx.commands`、`ctx.sessionTitle` 服务工作。
+  - 不直接 import 任何官方包，仅通过 `ctx.systemPrompt`、`ctx.commands`、`ctx.sessionTitle`、`ctx.llm` 四个服务工作。
 - **客户端侧**（`client.js`）：
   - 通过 `ctx.contextMenus.register()` 注册会话右键菜单项。
   - 点击时通过 `ctx.remote.commands.execute()` 调用宿主命令。
@@ -33,8 +35,8 @@
 ```
 auto-rename-session/
 ├── package.json        # 插件清单（bundle patch + client 声明）
-├── cordis.patch.yml    # 宿主侧 bundle 插入补丁（含配置）
-├── index.js            # 宿主侧：提示词注入、rename-session 命令注册
+├── cordis.patch.yml    # 宿主侧 bundle 插入补丁（含配置、禁用官方 provider）
+├── index.js            # 宿主侧：提示词注入、标题 provider、rename-session 命令
 ├── client.js           # 客户端：会话右键菜单注册
 └── README.md
 ```
@@ -47,14 +49,15 @@ auto-rename-session/
 | --- | --- | --- | --- |
 | `messageCount` | number | `5` | 提示词中要求整理的用户消息条数（1–50） |
 | `injectPrompt` | boolean | `true` | 是否注入整理消息的提示词 |
+| `maxTitleChars` | number | `20` | 标题最大字符数，硬性截断；中文按字计、英文按字母计（1–100） |
 
-标题模型的 `targetWords`、`targetCjkCharacters`、`maxInputBytes`、`maxOutputTokens`、`timeoutMs`、`provider`、`model` 等参数由官方会话标题 bundle 的配置控制，不在本插件内调整。
+标题模型的 `provider`、`model` 沿用当前会话的请求路由，不在本插件内配置。
 
 ## 依赖
 
-- 宿主侧：不直接 import 任何 `@deepseek-ai/*` 包，通过 `ctx.systemPrompt`、`ctx.commands`、`ctx.sessionTitle` 三个服务工作。
-- 客户端：`@deepseek-ai/dsh-client-ui-context-menu`（右键菜单）、`@deepseek-ai/dsh-api-remotes`（远程命令调用）。
-- 自动重命名能力依赖 profile 启用 `@deepseek-ai/dsh-experimental-session-titles-bundle`。
+- 宿主侧：不直接 import 任何 `@deepseek-ai/*` 包，通过 `ctx.systemPrompt`、`ctx.commands`、`ctx.sessionTitle`、`ctx.llm` 四个服务工作。
+- 客户端：`@deepseek-ai/dsh-client-ui-context-menu`（右键菜单）、`@deepseek-ai/dsh-api-remotes`（远程命令调用，需注入 `remote.commands` 路径）。
+- 自动重命名依赖宿主启用 `ctx.llm` 服务与 `ctx.sessionTitle` 服务（默认由 DSH base bundle 提供）。
 
 ## 安装
 
@@ -68,6 +71,7 @@ auto-rename-session/
       config:
         messageCount: 5
         injectPrompt: true
+        maxTitleChars: 20
 ```
 
 ## 发布与获取

@@ -1,6 +1,13 @@
+# 插件注册自己的 sessionTitle provider（id: auto-rename-session），
+# 官方 sessionTitle 只允许一个 provider，因此禁用官方的 all-prompts provider，
+# 避免重复注册冲突。标题长度由插件在返回前硬性截断。
+- id: optional-session-title-all-prompts
+  disabled: true
+
 - insert:
     - id: auto-rename-session
       name: '@local/auto-rename-session'
       config:
         messageCount: 5
         injectPrompt: true
+        maxTitleChars: 20
