@@ -1,10 +1,10 @@
 const name = "auto-rename-session";
 const inject = ["sessionTitle", "systemPrompt", "commands", "llm"];
 
-/** 标题最大字符数：中文按字计，英文按字母计。 */
+/** 标题长度上限，作为提示词约束告知模型，不在代码中硬性截断。 */
 const DEFAULT_MAX_TITLE_CHARS = 20;
-/** 生成标题时的输出上限，留足余量后由插件侧硬性截断。 */
-const MAX_OUTPUT_TOKENS = 128;
+/** 生成标题时的输出上限，留足余量，避免模型输出超限报错。 */
+const MAX_OUTPUT_TOKENS = 256;
 
 function normalizeMessageCount(value) {
   const count = Number(value);
@@ -25,7 +25,7 @@ function normalizeMaxTitleChars(value) {
 function promptText(messageCount, maxTitleChars) {
   return [
     `【会话自动重命名】在每次回复前，请先整理用户最近至多 ${messageCount} 条发送的信息（若当前会话的用户消息不足 ${messageCount} 条，则整理全部已有的用户消息），总结当前会话的主题与任务。`,
-    `据此为当前会话生成一个简洁、准确的重命名名称（不超过 ${maxTitleChars} 个字，使用与用户相同的语言，不要使用引号、Markdown 或任何前缀）。`,
+    `据此为当前会话生成一个简洁、准确、通顺自然的重命名名称（不超过 ${maxTitleChars} 个字，使用与用户相同的语言，不要使用引号、Markdown 或任何前缀）。`,
     `在回复的最开头，以“当前会话名称：xxx”的格式单独一行输出该名称，随后再正常回答用户的问题。`
   ].join("\n");
 }
@@ -36,25 +36,19 @@ function selectReasoningEffort(model) {
 }
 
 /**
- * 硬性截断标题到指定字符数。
- * 先取首个非空行、去除整行 ** 强调，再按 Unicode 码点截断，
- * 保证中文按字、英文按字母计数，不会截断多字节字符。
+ * 清洗标题文本：取首个非空行、去除整行 ** 强调与首尾空白。
+ * 不做硬性长度截断——标题长度由提示词约束，模型自行生成通顺自然的
+ * 名称，避免生硬截断破坏语义或切断词语。
  */
-function truncateTitle(rawText, maxChars) {
+function cleanTitle(rawText) {
   const lines = String(rawText ?? "").split(/\r?\n/);
-  let title = "";
   for (const line of lines) {
     const trimmed = line.trim().replace(/\*\*/g, "").trim();
     if (trimmed.length > 0) {
-      title = trimmed;
-      break;
+      return trimmed;
     }
   }
-  const chars = Array.from(title);
-  if (chars.length > maxChars) {
-    return chars.slice(0, maxChars).join("");
-  }
-  return title;
+  return "";
 }
 
 /** 把最近用户消息拼成供模型阅读的输入文本。 */
@@ -62,23 +56,24 @@ function frameMessages(messages) {
   return messages.map((m, i) => `${i + 1}. ${m.text}`).join("\n");
 }
 
-/** 标题生成的 system prompt，强制只输出一行纯文本标题。 */
+/** 标题生成的 system prompt：要求模型自行控制在长度内并保证通顺自然。 */
 function systemPrompt(maxTitleChars, hasCurrentTitle) {
   return [
-    "你是会话标题生成器。请根据用户最近的消息，为当前会话生成一个简洁、准确的标题。",
+    "你是会话标题生成器。请根据用户最近的消息，为当前会话生成一个简洁、准确、通顺自然的标题。",
     "要求：",
     "1. 只输出一行纯文本标题，不要任何解释、前缀、引号或 Markdown。",
-    "2. 使用与用户相同的语言。",
-    `3. 标题不超过 ${maxTitleChars} 个字符（中文按字计，英文按字母计）。`,
+    "2. 使用与用户相同的语言，符合该语言正常的表达习惯，读起来自然通顺。",
+    `3. 长度不超过 ${maxTitleChars} 个字符（中文按字计，英文按字母计），不要为了凑字数而硬凑，也不要在词语中间硬切。`,
     hasCurrentTitle
-      ? "4. 若原有标题仍然准确，可原样返回原标题。"
+      ? "4. 若原有标题仍然准确且通顺，可原样返回原标题。"
       : "4. 准确概括当前会话的主题与任务。"
   ].join("\n");
 }
 
 /**
- * 调用 ctx.llm 生成标题并硬性截断。
+ * 调用 ctx.llm 生成标题。
  * 不 import 任何官方包：直接构造用户消息、累积 text-delta 文本。
+ * 标题长度通过提示词约束，代码仅清洗、不截断。
  */
 async function generateTitle(ctx, request, config, messageCount, maxTitleChars) {
   const messages = request.messages;
@@ -129,7 +124,7 @@ async function generateTitle(ctx, request, config, messageCount, maxTitleChars) 
     }
   }
 
-  const title = truncateTitle(text, maxTitleChars);
+  const title = cleanTitle(text);
   if (!title) {
     throw new Error("模型未生成有效标题");
   }

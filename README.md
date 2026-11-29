@@ -11,7 +11,7 @@
 ### 1. 每次发送前自动重命名会话
 - **注入提示词**：在每次发送前，向模型注入一段指令，要求其整理用户最近 **至多 N 条** 发送的信息，总结当前会话的主题与任务。
 - **自动生成名称**：本插件**注册自己的标题 provider**（id `auto-rename-session`，`automatic: 'all-prompts'`），在每次用户发送时用最近的用户消息调用模型生成简洁、准确的名称。为避免与官方会话标题 provider 冲突（`sessionTitle` 只允许一个 provider），插件在 `cordis.patch.yml` 中禁用官方的 `optional-session-title-all-prompts`。
-- **硬性长度限制**：标题在返回前被**硬性截断**，最大字符数由 `maxTitleChars` 控制（默认 20）。中文按字计、英文按字母计，超出部分直接截去，不会因模型输出过长而超限报错。
+- **长度约束**：标题长度通过**提示词约束**，要求模型自行生成不超过 `maxTitleChars` 个字符（默认 20，中文按字计、英文按字母计）的**通顺自然**的名称。代码只做文本清洗、**不做硬性截断**，避免生硬切断词语破坏语义，保证标题读起来自然合理。
 - **名称回显**：会话名称同步显示在会话头部，并在模型回复开头以“当前会话名称：xxx”的格式输出，便于确认。
 - **新会话友好**：当会话消息不足 N 条时，整理全部已有用户消息，不会出现空名称或错误。
 
@@ -23,7 +23,7 @@
 
 - **宿主侧**（`index.js`）：
   - 通过 `ctx.systemPrompt.section()` 注入整理消息的提示词。
-  - 通过 `ctx.sessionTitle.register()` 注册自定义标题 provider，在 `generate` 中调用 `ctx.llm.prepareCall()` 生成标题，并对返回文本做**硬性字符截断**。
+  - 通过 `ctx.sessionTitle.register()` 注册自定义标题 provider，在 `generate` 中调用 `ctx.llm.prepareCall()` 生成标题。标题长度通过提示词约束模型自行控制，代码仅清洗文本、不做硬性截断，保证标题通顺自然。
   - 通过 `ctx.commands.register()` 注册 `rename-session` 命令，内部调用 `ctx.sessionTitle.refresh()` 重新生成名称。
   - 不直接 import 任何官方包，仅通过 `ctx.systemPrompt`、`ctx.commands`、`ctx.sessionTitle`、`ctx.llm` 四个服务工作。
 - **客户端侧**（`client.js`）：
@@ -49,7 +49,7 @@ auto-rename-session/
 | --- | --- | --- | --- |
 | `messageCount` | number | `5` | 提示词中要求整理的用户消息条数（1–50） |
 | `injectPrompt` | boolean | `true` | 是否注入整理消息的提示词 |
-| `maxTitleChars` | number | `20` | 标题最大字符数，硬性截断；中文按字计、英文按字母计（1–100） |
+| `maxTitleChars` | number | `20` | 标题长度上限，通过提示词约束模型；中文按字计、英文按字母计（1–100），不做硬性截断 |
 
 标题模型的 `provider`、`model` 沿用当前会话的请求路由，不在本插件内配置。
 
